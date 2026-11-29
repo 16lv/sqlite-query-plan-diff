@@ -9,7 +9,7 @@ SQLite `EXPLAIN QUERY PLAN` baseline capture, query-strategy inspection (`explai
 ## Features
 
 - **Zero runtime dependencies**: Built purely on Python 3.12 standard-library `sqlite3`, `json`, `argparse`, and `dataclasses`.
-- **Annotated `.sql` & `.json` inputs**: Supports `-- name: <query_id>` and optional `-- params: [...]` comments inside standard `.sql` files alongside structured `.json` arrays.
+- **Annotated `.sql` & `.json` inputs**: Supports `-- name: <query_id>` and optional `-- params: [...]` (positional arrays) or `-- params: {...}` (`:named` parameter objects) inside standard `.sql` files alongside structured `.json` arrays.
 - **Accurate scan vs index classification**: Distinguishes `SCAN ... USING COVERING INDEX` from unindexed `SCAN table` operations (including multi-table join steps where any unindexed scan flags `FULL_SCAN`).
 - **Safe read-only database inspection**: Opens existing SQLite database files via URI `?mode=ro` when `--schema` is omitted, failing cleanly rather than creating empty files on typos.
 - **`explain`, `capture`, and `check` subcommands**: Inspect live query plans interactively (`--format text` or `--format json`), capture JSON baselines, and enforce strict exit codes (`0` pass, `1` regression, `2` input/SQL error) with optional `--strict-temp-btree`.
@@ -78,4 +78,4 @@ sqlite-plan-diff --help
 ## Known Limitations & Future Improvements
 
 - Targets SQLite's `EXPLAIN QUERY PLAN` output rather than PostgreSQL `EXPLAIN (FORMAT JSON)`.
-- Parameter lists match positional `?` bindings sequentially per query; supporting `:named` parameter objects alongside positional arrays is a natural next extension.
+- Parameterised plan checks inspect SQLite's query planner statically rather than measuring runtime `SCAN` row counts across production data volumes.

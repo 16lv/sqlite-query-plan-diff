@@ -15,7 +15,7 @@ from typing import Any
 class QuerySpec:
     name: str
     sql: str
-    params: list[Any]
+    params: list[Any] | dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -120,7 +120,10 @@ def capture_plan(conn: sqlite3.Connection, spec: QuerySpec) -> PlanSnapshot:
         raise ValueError(f"QuerySpec '{clean_name}' must contain non-empty SQL.")
 
     conn.row_factory = sqlite3.Row
-    rows = conn.execute(f"EXPLAIN QUERY PLAN {base_sql}", tuple(spec.params)).fetchall()
+    bound_params: tuple[Any, ...] | dict[str, Any] = (
+        dict(spec.params) if isinstance(spec.params, dict) else tuple(spec.params)
+    )
+    rows = conn.execute(f"EXPLAIN QUERY PLAN {base_sql}", bound_params).fetchall()
     steps = [str(row["detail"]) for row in rows]
     uses_temp_btree = any("TEMP B-TREE" in step.upper() for step in steps)
     return PlanSnapshot(
@@ -252,10 +255,10 @@ def diff_snapshots(
 
 
 def parse_sql_queries(sql_text: str) -> list[QuerySpec]:
-    """Parse named SQL queries annotated with '-- name: <id>' and optional '-- params: [...]'."""
+    """Parse named SQL queries annotated with '-- name: <id>' and optional '-- params: [...]|{...}'."""
     specs: list[QuerySpec] = []
     current_name: str | None = None
-    current_params: list[Any] = []
+    current_params: list[Any] | dict[str, Any] = []
     sql_lines: list[str] = []
 
     def _flush() -> None:
@@ -285,8 +288,10 @@ def parse_sql_queries(sql_text: str) -> list[QuerySpec]:
             if current_name is None:
                 raise ValueError("Encountered '-- params:' before '-- name:'.")
             parsed_params = json.loads(params_match.group(1))
-            if not isinstance(parsed_params, list):
-                raise ValueError(f"Parameters for query '{current_name}' must be a JSON array.")
+            if not isinstance(parsed_params, (list, dict)):
+                raise ValueError(
+                    f"Parameters for query '{current_name}' must be a JSON array or object."
+                )
             current_params = parsed_params
             continue
 
@@ -324,15 +329,20 @@ def load_query_specs(path: Path) -> list[QuerySpec]:
         if not isinstance(entry, dict):
             raise TypeError(f"Query entry at index {idx} must be a JSON object.")
         params = entry.get("params", [])
-        if not isinstance(params, list):
-            raise TypeError(f"Query entry '{entry.get('name', idx)}' params must be a JSON array.")
+        if not isinstance(params, (list, dict)):
+            raise TypeError(
+                f"Query entry '{entry.get('name', idx)}' params must be a JSON array or object."
+            )
         name = str(entry.get("name", ""))
         clean_name = name.strip()
         if clean_name and clean_name in seen:
             raise ValueError(f"Duplicate query name '{clean_name}' in queries file.")
         if clean_name:
             seen.add(clean_name)
-        specs.append(QuerySpec(name=name, sql=str(entry.get("sql", "")), params=list(params)))
+        copied_params: list[Any] | dict[str, Any] = (
+            dict(params) if isinstance(params, dict) else list(params)
+        )
+        specs.append(QuerySpec(name=name, sql=str(entry.get("sql", "")), params=copied_params))
     return specs
 
 

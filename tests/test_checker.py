@@ -216,8 +216,8 @@ def test_parse_annotated_sql_queries_and_validation(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Duplicate query name"):
         parse_sql_queries("-- name: a\nSELECT 1;\n-- name: a\nSELECT 2;")
-    with pytest.raises(ValueError, match="JSON array"):
-        parse_sql_queries('-- name: a\n-- params: {"k": 1}\nSELECT 1;')
+    with pytest.raises(ValueError, match="JSON array or object"):
+        parse_sql_queries("-- name: a\n-- params: 42\nSELECT 1;")
 
 
 def test_cli_capture_explain_and_check_text_and_json(
@@ -280,3 +280,46 @@ def test_cli_returns_exit_code_2_on_missing_input_files(
     missing_queries = tmp_path / "missing.json"
     assert main(["explain", ":memory:", str(missing_queries)]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_named_dict_parameters_supported_in_sql_and_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    schema_path = tmp_path / "schema.sql"
+    schema_path.write_text(
+        """
+        CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+        CREATE INDEX idx_users_email ON users(email);
+        """,
+        encoding="utf-8",
+    )
+    sql_queries = tmp_path / "named.sql"
+    sql_queries.write_text(
+        """
+        -- name: user_by_email
+        -- params: {"email": "alice@example.org"}
+        SELECT id FROM users WHERE email = :email;
+        """,
+        encoding="utf-8",
+    )
+    json_queries = tmp_path / "named.json"
+    json_queries.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "user_by_email",
+                    "sql": "SELECT id FROM users WHERE email = :email",
+                    "params": {"email": "bob@example.org"},
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    assert main(["explain", ":memory:", str(sql_queries), "--schema", str(schema_path), "--format", "json"]) == 0
+    sql_out = json.loads(capsys.readouterr().out)
+    assert sql_out[0]["access_kind"] == "COVERING_INDEX"
+
+    assert main(["explain", ":memory:", str(json_queries), "--schema", str(schema_path), "--format", "json"]) == 0
+    json_out = json.loads(capsys.readouterr().out)
+    assert json_out[0]["access_kind"] == "COVERING_INDEX"
